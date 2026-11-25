@@ -13,6 +13,7 @@ import re
 import requests
 
 from .edt import normaliser
+from .pause_ia import MESSAGE as MESSAGE_PAUSE, IAEnPause, ai_paused
 
 CATEGORIES = ["annale", "corrige", "cours", "td", "tp", "autre"]
 
@@ -88,6 +89,8 @@ class IALocale:
         return cls(c["url"], c["modele"], effort=c.get("effort_raisonnement", ""))
 
     def disponible(self) -> bool:
+        if ai_paused():  # tournage BeamNG : la carte graphique est réservée -> Claude / mots-clés prennent le relais
+            return False
         if self._dispo is None:
             try:
                 r = requests.get(f"{self.url}/models", timeout=3)
@@ -97,6 +100,8 @@ class IALocale:
         return self._dispo
 
     def _json(self, systeme: str, utilisateur: str, schema: dict, max_tokens: int = 2000) -> dict:
+        if ai_paused():
+            raise IAEnPause(MESSAGE_PAUSE)
         corps = {
             "model": self.modele,
             "messages": [{"role": "system", "content": systeme}, {"role": "user", "content": utilisateur}],
@@ -121,6 +126,8 @@ class IALocale:
 
     def discuter(self, systeme: str, messages: list[dict], max_tokens: int = 1000) -> str:
         """Réponse en texte libre (tuteur) ; messages : [{"role": "user" | "assistant", "content": ...}]."""
+        if ai_paused():
+            raise IAEnPause(MESSAGE_PAUSE)
         corps = {"model": self.modele, "messages": [{"role": "system", "content": systeme}, *messages],
                  "temperature": 0.4, "max_tokens": max_tokens}
         if self.effort:

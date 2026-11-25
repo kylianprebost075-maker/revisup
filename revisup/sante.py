@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import ia_claude, notifications, store
 from .ia_locale import IALocale
+from .pause_ia import MESSAGE as MESSAGE_PAUSE, ai_paused
 from .store import maintenant
 
 # titre de l'alerte, et ce qu'il faut faire (le bouton est dans Réglages, la fenêtre s'ouvre sur le PC)
@@ -34,6 +35,8 @@ def lm_studio() -> str | None:
 
 def demarrer_ia_locale(cfg: dict) -> bool:
     """Démarre le serveur de LM Studio et charge le modèle (au démarrage du PC, LM Studio peut être fermé)."""
+    if ai_paused():  # tournage BeamNG : ne surtout pas relancer LM Studio, le Studio YT-IA le remet à la fin
+        return False
     ia = IALocale.depuis_config(cfg)
     if ia.disponible():
         return True
@@ -106,10 +109,17 @@ def _edt(cfg: dict) -> tuple[bool, str]:
     return True, f"mis à jour le {maj[:10]} à {maj[11:16]}" if maj else "jamais mis à jour"
 
 
+def _ia_locale(cfg: dict) -> tuple[bool | None, str]:
+    raison = ai_paused()
+    if raison:  # None = ni OK ni en panne : pas d'alerte sur l'iPhone pendant une pause voulue
+        return None, f"{MESSAGE_PAUSE} — {raison}" if raison != MESSAGE_PAUSE else MESSAGE_PAUSE
+    return demarrer_ia_locale(cfg), cfg["ia_locale"]["modele"]
+
+
 def verifier(cfg: dict, alerter: bool = True) -> dict:
     resultats = {}
     for nom, test in (("updago", _updago), ("messagerie", _messagerie), ("claude", _claude),
-                      ("ia_locale", lambda c: (demarrer_ia_locale(c), c["ia_locale"]["modele"])), ("edt", _edt)):
+                      ("ia_locale", _ia_locale), ("edt", _edt)):
         try:
             ok, detail = test(cfg)
         except Exception as e:

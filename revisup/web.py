@@ -13,6 +13,7 @@ from flask import Flask, Response, abort, jsonify, request, send_file, send_from
 from . import (ajouts, config, ia_claude, jeux, journee, notes, notifications, planning, preparation, push, rappels, sante,
                store, synchro, tuteur)
 from .ia_locale import IALocale, _similarite
+from .pause_ia import ai_paused
 from .store import DOSSIER_COURS, maintenant
 
 STATIC = Path(__file__).parent / "static"
@@ -62,12 +63,20 @@ def lancer(nom: str, fonction, *args) -> bool:
 def planificateur(cfg: dict) -> None:
     derniere = 0.0
     periode = cfg["web"].get("sync_toutes_les_heures", 3) * 3600
+    pause_notee = False
     while True:
         try:
-            if time.time() - derniere >= periode and lancer("Synchronisation automatique", tout, cfg):
-                derniere = time.time()
-            elif _tache["nom"] is None:
-                rappels.verifier(cfg)
+            raison = ai_paused()
+            if raison:  # tournage BeamNG : synchro reportée (elle part dès la fin de la pause, rien n'est perdu)
+                if not pause_notee:
+                    store.journal(f"Synchronisation reportée : {raison}")
+                    pause_notee = True
+            else:
+                pause_notee = False
+                if time.time() - derniere >= periode and lancer("Synchronisation automatique", tout, cfg):
+                    derniere = time.time()
+                elif _tache["nom"] is None:
+                    rappels.verifier(cfg)
         except Exception as e:
             print(f"[planificateur] {e}")
         time.sleep(60)
@@ -183,7 +192,7 @@ def api_etat():
             "updago": {"ok": bool(store.lire_secrets().get("updago_jeton")), "maj": etat["updago"].get("maj"),
                        "utilisateur": etat["updago"].get("utilisateur"), "nb_cours": len(etat["updago"].get("cours", []))},
             "ia_locale": {"ok": IALocale.depuis_config(cfg).disponible(),
-                          "modele": cfg["ia_locale"]["modele"]},
+                          "modele": cfg["ia_locale"]["modele"], "pause": ai_paused()},
             "claude": {"mode": ia_claude.mode_effectif(cfg), "modele": cfg["claude"]["modele"]},
             "ntfy": cfg["notifications"].get("ntfy_sujet"),
         },
