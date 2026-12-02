@@ -165,6 +165,35 @@ def rassembler_documents(cfg: dict, examen: dict, ia: IALocale) -> list[dict]:
     return documents + ajoutes
 
 
+def suivre_nouveaux_fichiers(cfg: dict) -> None:
+    """Un prof dépose un fichier (sujet de l'an dernier, corrigé…) après la création du pack : à la synchro, il est
+    classé et téléchargé ; une nouvelle annale ou un nouveau corrigé relance l'annale corrigée et la fiche autorisée."""
+    from . import tuteur
+    etat = store.lire()
+    for ex in etat["examens"].values():
+        if ex["debut"] < maintenant().isoformat() or ex.get("ignore") or ex.get("statut") != "pret":
+            continue
+        nouveaux = [f for f in fichiers_examen(etat, ex) if f["cle"] not in etat["classements_fichiers"]
+                    and not f.get("mime", "").startswith(MIMES_IGNORES) and f.get("taille", 0) <= TAILLE_MAX_FICHIER]
+        if not nouveaux:
+            continue
+        try:
+            rassembler_documents(cfg, ex, IALocale.depuis_config(cfg))
+        except Exception as e:
+            journal(f"Nouveaux fichiers de {ex['matiere']} : lecture impossible ({e})", "avertissement")
+            continue
+        etat = store.lire()
+        cats = {f["nom"]: etat["classements_fichiers"].get(f["cle"], "autre") for f in nouveaux}
+        journal(f"Nouveaux fichiers pour {ex['matiere']} : " + ", ".join(f"{n} ({c})" for n, c in cats.items()))
+        if any(c in ("annale", "corrige") for c in cats.values()):
+            notifications.envoyer(cfg, f"📝 {ex['matiere']} : nouveau sujet ou corrigé",
+                                  ", ".join(n for n, c in cats.items() if c in ("annale", "corrige"))
+                                  + " — RevisUP le corrige pour toi.", cle=f"nouveaux-{ex['id']}-{len(cats)}", tags="memo")
+            tuteur.lancer_annales(cfg, ex["id"])
+            if (ex.get("fiche_autorisee") or {}).get("active"):
+                tuteur.lancer_fiche(cfg, ex["id"])
+
+
 def preparer_examen(cfg: dict, examen_id: str, reutiliser: bool = False) -> dict | None:
     etat = store.lire()
     examen = etat["examens"][examen_id]

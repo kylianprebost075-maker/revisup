@@ -311,6 +311,112 @@ def annales_a_creer(cfg: dict) -> None:
             return
 
 
+# ── fiche autorisée (une feuille A4 recto-verso, ce qu'on veut dessus) ──
+
+CONSIGNE_FICHE = ("L'annale corrigée de l'année dernière, avec pour chaque question toutes les variantes possibles "
+                  "(comment le prof peut la reposer et comment y répondre).")
+
+_BLOC_FICHE = {"type": "object", "properties": {"titre": {"type": "string"}, "contenu_markdown": {"type": "string"}},
+               "required": ["titre", "contenu_markdown"], "additionalProperties": False}
+SCHEMA_FICHE = {
+    "type": "object",
+    "properties": {"titre": {"type": "string"},
+                   "recto": {"type": "array", "items": _BLOC_FICHE}, "verso": {"type": "array", "items": _BLOC_FICHE}},
+    "required": ["titre", "recto", "verso"],
+    "additionalProperties": False,
+}
+
+SYSTEME_FICHE = """Tu prépares la fiche de notes qu'un étudiant de BUT Réseaux & Télécoms a le droit d'apporter à son examen : UNE feuille A4 recto-verso, avec ce qu'il veut dessus. Elle sera imprimée en 3 colonnes, en petite police : chaque mot doit servir le jour de l'examen.
+
+Ce qu'il veut sur sa fiche (sa consigne prime sur tout le reste) :
+« {consigne} »
+
+Méthode :
+- L'« annale de l'année dernière » est le ou les sujets les plus récents fournis (d'après l'en-tête ou le nom du fichier : « 2526 » = 2025-2026). S'il y en a plusieurs de cette année-là (P1 et P2, partiel 1 et 2…), prends-les tous. Lis les PDF joints : ils contiennent les figures et les tableaux.
+- Pour chaque question : un bloc. titre court du type « P1 · Q3 — Fourier d'un créneau ». Dans contenu_markdown : les données utiles en une ligne, la réponse corrigée compacte (calcul clé puis **résultat en gras**), puis « **Variantes** : » une liste de toutes les façons dont le prof peut reposer la question (autres valeurs, question inverse, autre signal ou fonction du même type, autre méthode demandée, piège classique), chacune suivie de ce qu'il faut faire ou de la formule à appliquer, en une ligne.
+- Vérifie chaque calcul deux fois. Appuie-toi sur le corrigé du prof et sur la fiche de cours quand ils existent, avec les mêmes notations.
+- Densité maximale mais lisible : style télégraphique, abréviations courantes, formules en $...$, petits tableaux Markdown. Aucune introduction, aucune phrase creuse.
+{manuscrite}- Place : recto + verso ≈ {mots} mots au total, formules comprises ; jamais plus de {max_mots}. Répartis à peu près moitié-moitié entre recto et verso, dans l'ordre du sujet. S'il reste de la place sur le verso, un bloc « Formulaire » avec les formules et valeurs indispensables du cours qui servent dans ces questions.
+- Un schéma seulement s'il est indispensable, petit (viewBox d'au plus 300 de large).
+- titre : « Fiche R… — {matiere} » (court).
+En français.
+
+""" + ia_claude.REGLES_SVG
+
+
+def generer_fiche(cfg: dict, examen_id: str) -> int:
+    pack, ex = store.lire_pack(examen_id), store.lire()["examens"].get(examen_id)
+    if not pack or not ex:
+        raise KeyError(examen_id)
+    annales, corriges = _documents_annales(ex)
+    consigne = ((ex.get("fiche_autorisee") or {}).get("consigne") or CONSIGNE_FICHE).strip()
+    version = (pack.get("_meta") or {}).get("genere_le")
+    corrigees = "\n\n".join(f"## {a['titre']}\n" + "\n".join(f"### {q['numero']} {q['intitule']}\n{q['reponse_markdown']}"
+                                                         for p in a["parties"] for q in p["questions"])
+                            for a in pack.get("annales", []))
+    texte = (f"Matière : {ex['matiere']}\nExamen : {ex['debut'][:10]}\n"
+             f"Documents autorisés (d'après les profs) : {(ex.get('infos') or {}).get('documents_autorises') or 'non précisé'}\n\n"
+             + "".join(f"# ANNALE — fichier : {a['nom']}\n{a['texte']}\n\n" for a in annales)
+             + "".join(f"# CORRIGÉ DU PROF — fichier : {c['nom']}\n{c['texte']}\n\n" for c in corriges)
+             + (f"# Annales déjà corrigées par RevisUP (référence, à vérifier)\n{corrigees[:40000]}\n\n" if corrigees else "")
+             + f"# Fiche de révision du cours\n{pack.get('synthese_markdown', '')[:25000]}")
+    # « feuille personnelle manuscrite » (consigne des sujets ou des profs) : la fiche est un modèle à recopier à la main
+    manuscrite = any(re.search(r"manuscrit", t, re.I) for t in
+                     [a["texte"][:3000] for a in annales] + [str((ex.get("infos") or {}).get("documents_autorises") or "")])
+    systeme = (SYSTEME_FICHE.replace("{consigne}", consigne).replace("{matiere}", ex["matiere"])
+               .replace("{mots}", "1 600" if manuscrite else "2 600").replace("{max_mots}", "1 900" if manuscrite else "3 000")
+               .replace("{manuscrite}", "- La fiche doit être MANUSCRITE (consigne de l'examen) : il va recopier la tienne à la main. "
+                        "Abrège encore plus, des schémas simples à recopier, rien qu'il ne puisse écrire en petit.\n"
+                        if manuscrite else ""))
+    rep, _ = ia_claude.demander_json(cfg, systeme, texte, SCHEMA_FICHE, _pdfs_joints(annales + corriges))
+    faces = {f: [{"titre": str(b.get("titre") or "").strip(), "contenu_markdown": str(b.get("contenu_markdown") or "").strip()}
+                 for b in rep.get(f, []) if isinstance(b, dict) and b.get("contenu_markdown")] for f in ("recto", "verso")}
+    if not faces["recto"]:
+        raise RuntimeError("fiche vide")
+    pack = store.lire_pack(examen_id)
+    if not pack or (pack.get("_meta") or {}).get("genere_le") != version:
+        return 0
+    pack["fiche_autorisee"] = {"titre": str(rep.get("titre") or f"Fiche — {ex['matiere']}"), **faces,
+                               "consigne": consigne, "manuscrite": manuscrite,
+                               "generee_le": maintenant().isoformat(timespec="seconds")}
+    store.ecrire_pack(examen_id, pack)
+    nb = len(faces["recto"]) + len(faces["verso"])
+    journal(f"Fiche autorisée : {nb} blocs (recto-verso) pour {ex['matiere']}")
+    return nb
+
+
+def lancer_fiche(cfg: dict, examen_id: str) -> bool:
+    return _lancer(f"fiche:{examen_id}", generer_fiche, cfg, examen_id)
+
+
+def fiche_en_cours(examen_id: str) -> bool:
+    return f"fiche:{examen_id}" in _en_cours
+
+
+def regler_fiche(examen_id: str, active: bool, consigne: str | None = None) -> dict:
+    with store.modifier() as e:
+        ex = e["examens"][examen_id]
+        reglage = {**(ex.get("fiche_autorisee") or {}), "active": bool(active)}
+        if consigne is not None:
+            reglage["consigne"] = consigne.strip()[:1500]
+        ex["fiche_autorisee"] = reglage
+        return reglage
+
+
+def fiches_a_creer(cfg: dict) -> None:
+    """À chaque synchro : la fiche des examens où elle est autorisée, quand le pack n'en a pas encore."""
+    if any(c.startswith("fiche:") for c in _en_cours):
+        return
+    for ex in sorted(store.lire()["examens"].values(), key=lambda e: e["debut"]):
+        if (ex["debut"] < maintenant().isoformat() or ex.get("ignore") or not (ex.get("fiche_autorisee") or {}).get("active")
+                or not store.chemin_pack(ex["id"]).exists()):
+            continue
+        pack = store.lire_pack(ex["id"])
+        if pack and not pack.get("fiche_autorisee"):
+            lancer_fiche(cfg, ex["id"])
+            return
+
+
 def _lancer(cle: str, fonction, cfg: dict, examen_id: str) -> bool:
     """En arrière-plan (Claude met quelques minutes) ; une seule tâche de chaque sorte par examen."""
     if cle in _en_cours:

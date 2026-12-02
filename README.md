@@ -33,7 +33,12 @@ messagerie de l'ENT et relevés de notes **ScoDoc**. Projet étudiant indépenda
 - 📅 **Détection des examens** dans l'emploi du temps (ADE / UPplanning, iCal) et dans les messages des profs.
 - 📥 **Cours Moodle (UPdago)** : téléchargement et tri automatique (cours, TD, TP, annales, corrigés).
 - 🧠 **Packs de révision par Claude** : fiche de synthèse, leçons vivantes, exercices corrigés, QCM, points clés, pièges.
-- 📝 **Annales corrigées** question par question, avec le sujet affiché à côté.
+- 📝 **Annales corrigées** question par question, avec le sujet affiché à côté, et une version à imprimer
+  (ou enregistrer en PDF) : chaque énoncé suivi de sa correction.
+- 📄 **Fiche autorisée** : quand une feuille de notes est permise à l'examen, Claude prépare un recto-verso A4
+  en 3 colonnes avec ce que tu choisis (par défaut, l'annale corrigée et ses variantes). La police s'ajuste pour
+  que tout tienne, et si le sujet exige une fiche manuscrite, RevisUP te prévient de la recopier à la main.
+  Les nouveaux sujets déposés sur UPdago relancent tout seuls l'annale corrigée et la fiche.
 - ⚡ **Schémas dessinés** : Claude lit les figures des sujets et redessine les montages (électricité, réseaux,
   chronogrammes) ; dans la correction, ce qu'il faut ajouter (nœuds, flèches de courant et de tension) est en orange.
 - 📎 **Documents manquants** : ajoute un fichier du PC ou prends les pages en photo ; Claude les retranscrit.

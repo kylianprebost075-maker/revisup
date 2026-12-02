@@ -119,6 +119,7 @@ async function router() {
   const [chemin, requete] = location.hash.split("?");
   const [, page, id, sous] = chemin.split("/");
   document.querySelector("main").classList.remove("large");  // l'annale corrigée l'élargit (sujet + corrigé)
+  document.body.classList.remove("mode-fiche");  // la fiche à imprimer cache le reste de l'app
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("actif",
     a.dataset.onglet === (page === "examen" ? "examens" : page || "accueil")));
   if (page === "journee") return vueJournee(new URLSearchParams(requete || "").get("choix"));
@@ -126,6 +127,8 @@ async function router() {
   if (page === "planning") return vuePlanning();
   if (page === "examens") return vueExamens();
   if (page === "examen" && id) return vueExamen(decodeURIComponent(id));
+  if (page === "fiche" && id) return vueFiche(decodeURIComponent(id));
+  if (page === "imprimer-annales" && id) return vueAnnalesImprimable(decodeURIComponent(id));
   if (page === "reglages") return vueReglages();
   if (page === "notes") return vueNotes();
   return vueAccueil();
@@ -319,6 +322,8 @@ async function vueExamen(id) {
           <button class="btn">Enregistrer</button></form></details>
     </div>
 
+    ${blocFiche(e, pack, data)}
+
     ${blocAjouts(documents)}
 
     ${pack ? `<div class="onglets" id="onglets">
@@ -374,6 +379,7 @@ async function vueExamen(id) {
   }
 
   brancherAjouts(e, documents, !!pack);
+  brancherFiche(e, data);
 
   $("#btn-preparer").onclick = async () => {
     const r = await post(`/api/examen/${encodeURIComponent(e.id)}/preparer`);
@@ -403,6 +409,136 @@ async function vueExamen(id) {
       toast("Pack importé !"); await charger(); router();
     } catch (err) { toast(err.message); }
   };
+}
+
+// ── fiche autorisée : une feuille A4 recto-verso, ce qu'on veut dessus ──────────────────────────
+function blocFiche(e, pack, data) {
+  const r = e.fiche_autorisee || {}, f = pack && pack.fiche_autorisee;
+  const etat = !r.active ? "" : data.fiche_en_cours ? `<p><b>⏳ Claude prépare ta fiche…</b> <span class="doux">(quelques minutes ; la page se met à jour toute seule)</span></p>`
+    : f ? `<p>✅ Fiche prête (${dateCourte(f.generee_le)} à ${hm(f.generee_le)}) · ${f.recto.length + f.verso.length} blocs
+        ${f.manuscrite ? `· <b>✍️ à recopier à la main</b> (fiche manuscrite exigée)` : ""}
+        <a class="btn principal petit" href="#/fiche/${encodeURIComponent(e.id)}">📄 Voir et imprimer</a></p>`
+    : pack ? "" : `<p class="doux">Prépare d'abord le pack de cet examen : la fiche se fera ensuite.</p>`;
+  return `<div class="carte fiche-option" style="margin-top:.8rem">
+    <label class="interrupteur"><input type="checkbox" id="fiche-active" ${r.active ? "checked" : ""}>
+      <b>📄 J'ai le droit à une fiche</b> <span class="doux">(une feuille A4 recto-verso, ce que je veux dessus)</span></label>
+    ${r.active ? `<form id="form-fiche" style="margin-top:.6rem">
+      <label class="doux" for="fiche-consigne">Ce que je veux sur ma fiche</label>
+      <textarea id="fiche-consigne" rows="3">${esc(r.consigne || data.consigne_fiche_defaut)}</textarea>
+      <button class="btn" ${data.fiche_en_cours ? "disabled" : ""}>${f ? "↻ Refaire la fiche" : "✨ Faire la fiche"}</button></form>
+      ${etat}` : ""}</div>`;
+}
+
+function brancherFiche(e, data) {
+  const id = encodeURIComponent(e.id), c = $("#fiche-active");
+  if (!c) return;
+  c.onchange = async () => {
+    const r = await post(`/api/examen/${id}/fiche-autorisee`, { active: c.checked });
+    if (r.message) toast(r.message);
+    redessiner();
+  };
+  const fo = $("#form-fiche");
+  if (fo) fo.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const r = await post(`/api/examen/${id}/fiche-autorisee`, { active: true, consigne: $("#fiche-consigne").value, generer: true });
+    toast(r.message || (r.lancee ? "Claude prépare ta fiche (quelques minutes)." : "Une fiche est déjà en préparation."));
+    redessiner();
+  };
+  async function redessiner() {
+    const carte = document.querySelector(".fiche-option"), d = await api(`/api/examen/${id}`).catch(() => null);
+    if (!carte || !d) return router();
+    carte.outerHTML = blocFiche(d.examen, d.pack, d);
+    brancherFiche(d.examen, d);
+  }
+  // pendant que Claude travaille, seul cet encadré se met à jour (la leçon qu'on lit plus bas ne bouge pas)
+  if (data.fiche_en_cours) setTimeout(async () => {
+    const carte = document.querySelector(".fiche-option");
+    if (!carte || !document.body.contains(c)) return;
+    const d = await api(`/api/examen/${id}`).catch(() => null);
+    if (!d || !document.body.contains(carte)) return;
+    carte.outerHTML = blocFiche(d.examen, d.pack, d);
+    brancherFiche(d.examen, d);
+  }, 20000);
+}
+
+// La fiche s'affiche comme sur papier : 2 pages A4 en 3 colonnes ; la police rapetisse jusqu'à ce que tout tienne.
+async function vueFiche(id) {
+  let data;
+  try { data = await api(`/api/examen/${encodeURIComponent(id)}`); } catch { vue.innerHTML = `<p class="vide">Examen introuvable.</p>`; return; }
+  const f = data.pack && data.pack.fiche_autorisee;
+  if (!f) { vue.innerHTML = `<p class="vide">Pas encore de fiche pour cet examen. <a href="#/examen/${encodeURIComponent(id)}">Retour</a></p>`; return; }
+  document.body.classList.add("mode-fiche");
+  const face = (nom, blocs, entete) => `<section class="fiche-page"><div class="fiche-contenu">
+      ${entete ? `<div class="fiche-titre">${esc(f.titre)}</div>` : ""}
+      ${blocs.map((b) => `<div class="fiche-bloc"><div class="fiche-bloc-titre">${md(b.titre).replace(/^\s*<p>|<\/p>\s*$/g, "")}</div><div class="md">${md(b.contenu_markdown)}</div></div>`).join("")}
+    </div><div class="fiche-face">${nom}</div></section>`;
+  vue.innerHTML = `
+    <div class="fiche-outils">
+      <a href="#/examen/${encodeURIComponent(id)}">← ${esc(data.examen.matiere)}</a>
+      <button class="btn principal" id="fiche-imprimer">🖨️ Imprimer</button>
+      <span class="doux" id="fiche-info">Imprime en <b>recto-verso</b>, format A4, échelle 100 %, sans marges (« Aucune »).</span>
+    </div>
+    ${f.manuscrite ? `<div class="alerte-boite fiche-outils">✍️ <span><b>Fiche manuscrite obligatoire</b> (consigne du sujet) : une fiche imprimée
+      peut être refusée le jour J. Sers-toi de celle-ci comme modèle et <b>recopie-la à la main</b>. En la recopiant, tu la révises déjà.</span></div>` : ""}
+    <div class="fiche-feuilles">${face("recto", f.recto, true)}${face("verso", f.verso, false)}</div>`;
+  $("#fiche-imprimer").onclick = () => window.print();
+  // un tableau ou une formule plus large que sa colonne chevaucherait la voisine : on le réduit à la largeur de la colonne
+  const reduireLarges = (c) => {
+    c.querySelectorAll("table, .katex-display, figure.schema").forEach((x) => { x.style.zoom = ""; });
+    c.querySelectorAll("table, .katex-display, figure.schema").forEach((x) => {
+      const dispo = x.closest(".fiche-bloc").clientWidth, besoin = x.scrollWidth;
+      if (besoin > dispo + 1) x.style.zoom = (dispo / besoin).toFixed(3);
+    });
+  };
+  const ajuster = () => {
+    const trop = [];
+    document.querySelectorAll(".fiche-contenu").forEach((c, i) => {
+      let taille = 9;
+      c.style.fontSize = taille + "pt";
+      reduireLarges(c);
+      while ((c.scrollWidth > c.clientWidth + 1 || c.scrollHeight > c.clientHeight + 1) && taille > 5) {
+        taille -= 0.25;
+        c.style.fontSize = taille + "pt";
+        reduireLarges(c);
+      }
+      c.dataset.taille = taille;
+      if (c.scrollWidth > c.clientWidth + 1 || c.scrollHeight > c.clientHeight + 1) trop.push(i ? "verso" : "recto");
+    });
+    const tailles = [...document.querySelectorAll(".fiche-contenu")].map((c) => c.dataset.taille + " pt");
+    $("#fiche-info").innerHTML = `Police : ${tailles.join(" / ")}. Imprime en <b>recto-verso</b>, A4, échelle 100 %, marges « Aucune ».`
+      + (trop.length ? ` <b class="danger-texte">⚠️ Le ${trop.join(" et le ")} déborde : clique sur « Refaire la fiche » en demandant moins de contenu.</b>` : "");
+  };
+  if (document.fonts && document.fonts.ready) await document.fonts.ready;
+  ajuster();
+}
+
+// Annale corrigée à imprimer (ou enregistrer en PDF) : chaque question avec son énoncé puis sa correction, tout déplié.
+async function vueAnnalesImprimable(id) {
+  let data;
+  try { data = await api(`/api/examen/${encodeURIComponent(id)}`); } catch { vue.innerHTML = `<p class="vide">Examen introuvable.</p>`; return; }
+  const A = (data.pack && data.pack.annales) || [];
+  if (!A.length) { vue.innerHTML = `<p class="vide">Pas encore d'annale corrigée pour cet examen. <a href="#/examen/${encodeURIComponent(id)}">Retour</a></p>`; return; }
+  document.body.classList.add("mode-fiche");
+  const nb = A.reduce((t, a) => t + a.parties.reduce((u, p) => u + p.questions.length, 0), 0);
+  vue.innerHTML = `
+    <div class="fiche-outils">
+      <a href="#/examen/${encodeURIComponent(id)}">← ${esc(data.examen.matiere)}</a>
+      <button class="btn principal" id="ann-imprimer">🖨️ Imprimer / PDF</button>
+      <span class="doux">${A.length} sujet${A.length > 1 ? "s" : ""}, ${nb} questions : énoncé puis correction.</span>
+    </div>
+    <article class="annale-papier">
+      <h1>${esc(data.examen.matiere)} — annales corrigées</h1>
+      ${A.map((a) => `<section class="annale-sujet">
+        <h2>${esc(a.titre)}</h2>
+        ${a.parties.map((p) => `<h3>${esc(p.titre)}</h3>
+          ${p.questions.map((q) => `<div class="q-papier">
+            <div class="q-papier-titre"><b>${esc(q.numero)}</b> ${esc(q.intitule)}</div>
+            <div class="q-papier-enonce"><span class="etiquette">Énoncé</span><div class="md">${md(q.enonce_markdown)}</div></div>
+            <div class="q-papier-reponse"><span class="etiquette">Correction${q.corrige_du_prof ? " (corrigé du prof)" : ""}</span><div class="md">${md(q.reponse_markdown)}</div></div>
+          </div>`).join("")}`).join("")}
+      </section>`).join("")}
+    </article>`;
+  $("#ann-imprimer").onclick = () => window.print();
 }
 
 // ── il manque un document : fichiers du PC, ou photos (plusieurs photos = un seul document) ──────
@@ -711,7 +847,8 @@ function vueAnnales(el, e, pack, enCours, documents) {
           <div class="sujet-pages" id="s-pages"><p class="doux">Chargement du sujet…</p></div></div>` : ""}
         <div class="pane-corrige">
           <div class="lecons-entete"><b>${nb} questions corrigées</b><span style="flex:1"></span>
-            <button class="btn petit" id="a-tout">Tout déplier</button></div>
+            <button class="btn petit" id="a-tout">Tout déplier</button>
+            <a class="btn petit" href="#/imprimer-annales/${encodeURIComponent(e.id)}">🖨️ Version à imprimer</a></div>
           ${a.parties.map((p, ip) => `<h4 class="partie-annale">${esc(p.titre)}</h4>
             ${p.questions.map((q, iq) => `<details class="q-annale" data-q="${ip}-${iq}">
               <summary><span class="num-q">${esc(q.numero)}</span><span class="intitule-q">${esc(q.intitule)}</span></summary>

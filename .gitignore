@@ -5,6 +5,7 @@ config.toml
 *.log
 *.pem
 secrets.json
+fiches-maths/
 
 # Environnement Python
 .venv/

@@ -177,7 +177,8 @@ class IALocale:
             try:
                 rep = self._json(
                     "Classe chaque fichier d'un cours universitaire dans une catégorie :\n"
-                    "- annale : sujet d'examen ou de contrôle des années précédentes (partiel, CC, DS, CT, sujet...)\n"
+                    "- annale : sujet d'examen ou de contrôle des années précédentes (partiel, CC, DS, CT, sujet, "
+                    "« P1 » / « P2 » = partiel 1 / 2, souvent avec l'année : 2526 = 2025-2026...)\n"
                     "- corrige : correction / solution d'un examen, TD ou TP\n"
                     "- cours : support de cours magistral (CM, chapitre, poly, diaporama)\n"
                     "- td : feuille d'exercices de travaux dirigés\n"
@@ -308,7 +309,7 @@ def classer_par_nom(f: dict) -> str:
     t = normaliser(f"{f.get('nom', '')} {f.get('module', '')} {f.get('section', '')}")
     if re.search(r"corrig|correction|solution|\bsol\b", t):
         return "corrige"
-    if re.search(r"annale|examen|partiel|\bds\d*\b|\bcc\d*\b|\bct\b|controle|epreuve", t):
+    if re.search(r"annale|examen|partiel|\bds\d*\b|\bcc\d*\b|\bct\b|controle|epreuve|(?:^|[\s_])p[1-3](?:[\s_]|$)", t):
         return "annale"
     if re.search(r"\btd\d*\b|exercice|feuille", t):
         return "td"

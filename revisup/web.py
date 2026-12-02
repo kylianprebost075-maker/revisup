@@ -36,7 +36,9 @@ def tout(cfg: dict) -> None:
     preparation.preparer_tout(cfg)
     jeux.cartes_a_creer(cfg)  # cartes mémoire des nouveaux packs, en arrière-plan
     tuteur.lecons_a_creer(cfg)  # leçons vivantes du prochain examen, en arrière-plan
+    preparation.suivre_nouveaux_fichiers(cfg)  # sujets et corrigés déposés après la création du pack
     tuteur.annales_a_creer(cfg)  # annales corrigées du prochain examen qui en a
+    tuteur.fiches_a_creer(cfg)  # fiche autorisée (recto-verso) des examens où on en a le droit
     planning.generer(cfg)
     rappels.verifier(cfg)
 
@@ -222,7 +224,23 @@ def api_examen(eid):
     return jsonify({"examen": _resume_examen(ex), "pack": store.lire_pack(eid), "messages": messages,
                     "documents": docs, "cours": [{"id": c["id"], "nom": c["nom"]} for c in cours],
                     "lecons_en_cours": tuteur.en_cours(eid), "lecons_lues": etat.get("lecons_lues", {}).get(eid, []),
-                    "annales_en_cours": tuteur.annales_en_cours(eid), "a_des_annales": tuteur.a_des_annales(ex)})
+                    "annales_en_cours": tuteur.annales_en_cours(eid), "a_des_annales": tuteur.a_des_annales(ex),
+                    "fiche_en_cours": tuteur.fiche_en_cours(eid), "consigne_fiche_defaut": tuteur.CONSIGNE_FICHE})
+
+
+@app.post("/api/examen/<eid>/fiche-autorisee")
+def api_fiche_autorisee(eid):
+    """Option « fiche autorisée » : on l'active (avec ce qu'on veut dessus) et la fiche se prépare ; « generer » la refait."""
+    if eid not in store.lire()["examens"]:
+        abort(404)
+    c = request.get_json(force=True) or {}
+    reglage = tuteur.regler_fiche(eid, c.get("active", True), c.get("consigne"))
+    pack = store.lire_pack(eid)
+    lancee = False
+    if reglage["active"] and pack and (c.get("generer") or not pack.get("fiche_autorisee")):
+        lancee = tuteur.lancer_fiche(app.config["CFG"], eid)
+    return jsonify({"ok": True, "reglage": reglage, "en_cours": tuteur.fiche_en_cours(eid), "lancee": lancee,
+                    "message": None if pack else "Prépare d'abord le pack de cet examen."})
 
 
 @app.post("/api/examen/<eid>/documents")
